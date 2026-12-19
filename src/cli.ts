@@ -9,8 +9,8 @@ const HELP = `flowreel: turn a scene file into an SVG of blocks with dots moving
 
   flowreel scene.yaml                  writes scene.svg, which animates by itself
   flowreel scene.yaml -o other.svg     writes somewhere else
-  flowreel preview scene.yaml          live page at http://127.0.0.1:7788 that redraws on save
-           [--port 7788] [--open]
+  flowreel preview scene.yaml          live page that redraws on save, on the first free port from 7788
+           [--port N] [--open]         --port N uses exactly that port
 
 The scene format: https://www.npmjs.com/package/@vky5/flowreel`;
 
@@ -86,8 +86,9 @@ function previewCommand(args: string[]) {
   const file = args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "--port");
   if (!file) fail("give a scene file, like: flowreel preview scene.yaml");
   const p = args.indexOf("--port");
-  const port = p >= 0 ? Number(args[p + 1]) : 7788;
-  if (!Number.isInteger(port) || port <= 0) fail("--port needs a number.");
+  const fixed = p >= 0; // a port given with --port is used as is, never swapped for another
+  const first = fixed ? Number(args[p + 1]) : 7788;
+  if (!Number.isInteger(first) || first <= 0) fail("--port needs a number.");
   const path = resolve(file);
   const state = { svg: "", version: 0, error: "", info: "" };
 
@@ -127,10 +128,20 @@ function previewCommand(args: string[]) {
     else if (route === "/status") send(200, "application/json", JSON.stringify({ version: state.version, error: state.error, info: state.info }));
     else send(404, "text/plain", "not found");
   });
-  server.on("error", (e: NodeJS.ErrnoException) => fail(`can't use port ${port} (${e.code}). Try --port ${port + 1}.`));
-  server.listen(port, "127.0.0.1", () => {
+  // without --port, a busy port just means trying the next one, up to 20 in all
+  let port = first;
+  server.on("error", (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EADDRINUSE") fail(`can't use port ${port} (${e.code}).`);
+    if (fixed) fail(`port ${port} is busy. Leave out --port to use the first free one.`);
+    if (port >= first + 19) fail(`ports ${first} to ${port} are all busy. Choose one with --port.`);
+    port += 1;
+    server.listen(port, "127.0.0.1");
+  });
+  server.listen(port, "127.0.0.1");
+  server.on("listening", () => {
     const url = `http://127.0.0.1:${port}`;
-    console.log(`flowreel: previewing ${basename(path)} at ${url}  (Ctrl+C to stop)`);
+    const skipped = port === first ? "" : port === first + 1 ? `${first} was busy, ` : `${first} to ${port - 1} were busy, `;
+    console.log(`flowreel: previewing ${basename(path)} at ${url}  (${skipped}Ctrl+C to stop)`);
     if (args.includes("--open")) {
       const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
       spawn(opener, [url], { stdio: "ignore", detached: true }).on("error", () => {}).unref();

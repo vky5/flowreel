@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -172,4 +173,53 @@ test("blocks without a size grow so their labels fit", () => {
   const later = parseScene("blocks:\n  j: {label: run}\nsteps:\n  - set j \"waiting for the very long download\"\n").blocks.j;
   assert.ok(later.w > 124, "grows for labels set later too");
   assert.equal(parseScene("blocks:\n  r: {label: A results folder, shape: circle, size: 60}\n").blocks.r.w, 60, "an explicit size is kept");
+});
+
+test("a comma inside a quoted caption in a [...] list works", () => {
+  const svg = renderFlowreel(two + 'steps:\n  - [a -> b, say "done, 5 files listed"]\n');
+  assert.ok(svg.includes("done, 5 files listed"));
+  assert.ok(renderFlowreel(two + 'steps:\n  - [a -> b "one, two", b -> a]\n').includes("one, two"), "dot labels too");
+  assert.throws(() => renderFlowreel(two + 'steps:\n  - say "never closed\n'), /a quote opens but never closes/);
+});
+
+// A server holding one port, so the test can see preview step past it.
+const hold = (port) =>
+  new Promise((ok, no) => {
+    const s = createServer();
+    s.once("error", no);
+    s.listen(port, "127.0.0.1", () => ok(s));
+  });
+
+test("preview moves to the next free port when its port is busy, but not when --port is given", async () => {
+  // find the first port preview would use, and keep it busy
+  let start = 7788;
+  let blocker;
+  for (; !blocker; start++) blocker = await hold(start).catch(() => null);
+  start -= 1;
+  const dir = mkdtempSync(join(tmpdir(), "flowreel-"));
+  const file = join(dir, "s.yaml");
+  writeFileSync(file, example);
+  const child = spawn(process.execPath, [cli, "preview", file], { stdio: "pipe" });
+  try {
+    const line = await new Promise((ok, no) => {
+      let out = "";
+      child.stdout.on("data", (d) => {
+        out += d;
+        const m = out.match(/previewing .* at (http:\/\/\S+) +\((.*)\)/);
+        if (m) ok(m);
+      });
+      child.on("exit", () => no(new Error("preview exited: " + out)));
+    });
+    const used = Number(new URL(line[1]).port);
+    assert.ok(used > start, `skipped the busy port ${start}, used ${used}`);
+    assert.match(line[2], /were busy|was busy/);
+    assert.equal((await fetch(line[1] + "/status")).status, 200);
+    const pinned = spawnSync(process.execPath, [cli, "preview", file, "--port", String(start)], { encoding: "utf8", timeout: 5000 });
+    assert.equal(pinned.status, 1);
+    assert.match(pinned.stderr, new RegExp(`port ${start} is busy`));
+  } finally {
+    child.kill();
+    blocker.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
