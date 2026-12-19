@@ -1,0 +1,21 @@
+theme: light
+size: [1000, 520]
+blocks:
+  worker: Worker
+  guard: Guard
+  store: {label: Model store, shape: circle}
+  results: {label: Results, shape: circle}
+arrows:
+  - worker -> guard
+  - guard -> store
+  - worker -> results dashed
+steps:
+  - [worker -> guard "want model.pt", say "1. ask for the model"]
+  - [pulse guard 1.2s, say "2. guard checks"]
+  - set guard green "allowed"
+  - set guard -> store flow
+  - store -> guard 4s teal "download" &
+  - repeat 3 [store -> guard 0.5s blue "chunk"]
+  - set guard -> store noflow
+  - [worker -> results "write", say "3. results saved"]
+  - set results green "3 results"
