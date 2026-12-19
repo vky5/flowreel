@@ -252,6 +252,7 @@ const action = (a: Partial<Action> & Pick<Action, "kind">): Action => ({
 
 function parseAction(text: string, blocks: Record<string, Block>, arrows: Arrow[], size: Pt, theme: string): Action {
   const where = `step '${text}'`;
+  if (oddQuotes(text)) throw new FlowError(`${where}: a quote opens but never closes. Close it, or wrap the whole step in single quotes.`);
   // a trailing & means: start this, and let the next step begin without waiting for it
   const background = /&\s*$/.test(text);
   const a = parseOne(text.replace(/&\s*$/, ""), where, blocks, arrows, size, theme);
@@ -325,6 +326,33 @@ function parseOne(text: string, where: string, blocks: Record<string, Block>, ar
   throw new FlowError(`${where}: expected 'A -> B', 'pause', 'say', 'show', 'hide', 'move', 'pulse', 'set' or 'repeat'.`);
 }
 
+const oddQuotes = (text: string) => (text.match(/"/g) ?? []).length % 2 === 1;
+
+// YAML splits [a -> b, say "done, 5 files"] at every comma, even inside the quotes, giving
+// 'say "done' and '5 files"'. This glues such pieces back together.
+function rejoin(parts: unknown[]): unknown[] {
+  const out: unknown[] = [];
+  let open: string | null = null;
+  for (const p of parts) {
+    if (open != null && typeof p === "string") {
+      open += ", " + p;
+      if (!oddQuotes(open)) {
+        out.push(open);
+        open = null;
+      }
+      continue;
+    }
+    if (open != null) {
+      out.push(open);
+      open = null;
+    }
+    if (typeof p === "string" && oddQuotes(p)) open = p;
+    else out.push(p);
+  }
+  if (open != null) out.push(open);
+  return out;
+}
+
 const REPEAT_RE = /^\s*repeat\s+(\d+)\s*\[(.*)\]\s*$/;
 const MAX_REPEAT = 100;
 
@@ -380,7 +408,7 @@ function parseSteps(list: unknown, blocks: Record<string, Block>, arrows: Arrow[
       for (let i = repeatCount(m[1], `step '${item}'`); i > 0; i--) steps.push(step);
       continue;
     }
-    const items: unknown[] = Array.isArray(item) ? item : [item];
+    const items: unknown[] = Array.isArray(item) ? rejoin(item) : [item];
     if (items.some(isObj))
       throw new FlowError(`step ${JSON.stringify(item)}: a ': ' inside a step makes YAML read it as a setting. Drop the colon, or wrap the whole step in single quotes.`);
     if (items.length) steps.push(items.map(one));

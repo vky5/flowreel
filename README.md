@@ -22,7 +22,7 @@ The SVG uses only SVG's own animation tags, no scripts, so it plays as an `<img>
 
     npx @vky5/flowreel scene.yaml                 # writes scene.svg next to it
     npx @vky5/flowreel scene.yaml -o out.svg
-    npx @vky5/flowreel preview scene.yaml --open  # live page at http://127.0.0.1:7788
+    npx @vky5/flowreel preview scene.yaml --open  # live page on the first free port from 7788
 
 Installed globally (`npm install -g @vky5/flowreel`), the command is just `flowreel`.
 
